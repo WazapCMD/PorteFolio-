@@ -3667,6 +3667,58 @@ chmod +x xivo_install.sh &amp;&amp; ./xivo_install.sh</code></pre></div><div cla
                     const prem = c >= 31 ? res : res + 1, dern = c >= 31 ? diff : diff - 1;
                     return `Réseau     : ${txt(res)}/${c}\nMasque     : ${txt(masque)}\nWildcard   : ${txt(~masque >>> 0)}\nDiffusion  : ${txt(diff)}\nPremière   : ${txt(prem)}\nDernière   : ${txt(dern)}\nHôtes      : ${hotes.toLocaleString('fr-FR')}`;
                 },
+                partage(v) {
+                    const t = x => (x || '').trim();
+                    const srv = t(v.srv), dom = t(v.dom), part = t(v.partage), dos = t(v.dossier), grp = t(v.groupe);
+                    const ougrp = t(v.ougroupe), ouusers = t(v.ouusers), lettre = (t(v.lettre)[0] || 'S').toUpperCase();
+                    const users = t(v.users).split(',').map(u => u.trim()).filter(Boolean);
+                    const unc = `\\\\${srv}\\${part}`, lect = v.droits === 'RX';
+                    const L = [];
+                    L.push(`# ===== 1. Groupe d'accès (sur ${srv}, PowerShell en administrateur) =====`);
+                    L.push(`Import-Module ActiveDirectory`);
+                    L.push(`if (-not (Get-ADGroup -Filter "Name -eq '${grp}'")) {`);
+                    L.push(`    New-ADGroup -Name "${grp}" -GroupScope Global -GroupCategory Security \`\n        -Path "${ougrp}" -Description "Accès au partage ${part}"`);
+                    L.push(`}`);
+                    if (users.length) L.push(`Add-ADGroupMember -Identity "${grp}" -Members ${users.map(u => `"${u}"`).join(', ')}`);
+                    if (ouusers) L.push(`# Tous les utilisateurs de l'OU\nGet-ADUser -Filter * -SearchBase "${ouusers}" |\n    ForEach-Object { Add-ADGroupMember -Identity "${grp}" -Members $_ }`);
+                    L.push(`Get-ADGroupMember "${grp}" | Select-Object Name, SamAccountName`);
+                    L.push('');
+                    L.push(`# ===== 2. Dossier et partage (sur ${srv}) =====`);
+                    L.push(`# (« Admins du domaine » s'appelle « Domain Admins » sur un Windows en anglais)`);
+                    L.push(`New-Item -Path "${dos}" -ItemType Directory -Force | Out-Null`);
+                    L.push(`New-SmbShare -Name "${part}" -Path "${dos}" -FolderEnumerationMode AccessBased \`\n    -FullAccess "${dom}\\Admins du domaine" -${lect ? 'ReadAccess' : 'ChangeAccess'} "${dom}\\${grp}"`);
+                    L.push(`# Droits NTFS : héritage coupé, admins et SYSTEM en contrôle total, groupe en ${lect ? 'lecture' : 'modification'}`);
+                    L.push(`icacls "${dos}" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "${dom}\\${grp}:(OI)(CI)${v.droits}"`);
+                    L.push(`Get-SmbShareAccess -Name "${part}"\nicacls "${dos}"`);
+                    L.push('');
+                    L.push(`# ===== 3. Lecteur ${lettre}: sur les postes =====`);
+                    if (v.methode === 'gpo') {
+                        const cible = ouusers || 'OU=Utilisateurs,DC=nmcorp,DC=local';
+                        L.push(`New-GPO -Name "Lecteur ${lettre} - ${part}" -Comment "Monte ${unc}" |\n    New-GPLink -Target "${cible}" -LinkEnabled Yes`);
+                        L.push(`# Puis dans la console GPMC, modifier la GPO "Lecteur ${lettre} - ${part}" :`);
+                        L.push(`#   Configuration utilisateur > Préférences > Paramètres Windows > Mappages de lecteurs`);
+                        L.push(`#   Nouveau lecteur mappé : Action "Mettre à jour", Emplacement ${unc},`);
+                        L.push(`#   Reconnecter coché, Lettre ${lettre}, Libellé "${part}"`);
+                        L.push(`#   Onglet Commun > Ciblage au niveau de l'élément > Groupe de sécurité ${dom}\\${grp}`);
+                        L.push(`# Sur un poste : gpupdate /force, fermer puis rouvrir la session, gpresult /r`);
+                    } else if (v.methode === 'netlogon') {
+                        const bat = `lecteur_${part.toLowerCase().replace(/[^a-z0-9_-]/g, '')}.bat`;
+                        const netlogon = `\\\\${dom.toLowerCase()}\\NETLOGON`;
+                        L.push(`$bat = "@echo off\`r\`nnet use ${lettre}: /delete /y >nul 2>&1\`r\`nnet use ${lettre}: ${unc} /persistent:no"`);
+                        L.push(`Set-Content -Path "${netlogon}\\${bat}" -Value $bat -Encoding Ascii`);
+                        if (ouusers) L.push(`Get-ADUser -Filter * -SearchBase "${ouusers}" | Set-ADUser -ScriptPath "${bat}"`);
+                        if (users.length) L.push(users.map(u => `Set-ADUser -Identity "${u}" -ScriptPath "${bat}"`).join('\n'));
+                        L.push(`# Le script se lance à la prochaine ouverture de session.`);
+                    } else {
+                        L.push(`# Sur le poste, dans la session de l'utilisateur (pas en administrateur) :`);
+                        L.push(`New-PSDrive -Name "${lettre}" -PSProvider FileSystem -Root "${unc}" -Persist -Scope Global`);
+                        L.push(`# ou en invite de commandes : net use ${lettre}: ${unc} /persistent:yes`);
+                    }
+                    L.push('');
+                    L.push(`# ===== 4. Vérification depuis un poste =====`);
+                    L.push(`Test-Path ${lettre}:\\\nGet-PSDrive ${lettre}\nwhoami /groups | findstr /i "${grp}"`);
+                    return L.join('\n');
+                },
                 adscen(v) {
                     const sam = v.sam.trim(), svc = v.service.trim().replace(/[^A-Za-z0-9_-]/g, ''), j = parseInt(v.jours, 10) || 90;
                     const dom = 'DC=nmcorp,DC=local';
