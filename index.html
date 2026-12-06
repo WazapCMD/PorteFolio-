@@ -1220,6 +1220,29 @@ html body:not(.light-mode) #coffreOpen{color:#06201d}
 @media (prefers-reduced-motion:reduce){.coffre-anim{animation:none}}
 @media (max-width:900px){.coffre-grid{grid-template-columns:1fr 1fr}.cf-wide{grid-column:1/-1}}
 @media (max-width:640px){.coffre-grid,.cf-two,.cf-form{grid-template-columns:1fr}.cf-wide{grid-column:auto}}
+/* coffre : onglets et nouvelles cartes */
+.cf-tabs{display:flex;flex-wrap:wrap;gap:.4rem;margin:0 0 1.25rem}
+.cf-tab{padding:.45rem .9rem;border-radius:999px;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink-2);font-size:13px;font-weight:600;cursor:pointer;transition:transform .15s}
+.cf-tab:hover{border-color:var(--acc);color:var(--ink)}
+.cf-tab.is-on{background:var(--acc);border-color:var(--acc);color:#fff}
+html body:not(.light-mode) .cf-tab.is-on{color:#06201d}
+.cf-panel[hidden]{display:none}
+.cf-panel:not([hidden]){animation:coffreIn .3s ease-out both}
+.cf-hint{margin:.25rem 0 0;font-size:12px;color:var(--ink-3)}
+.cf-steps{margin:0;padding-left:1.2rem;display:flex;flex-direction:column;gap:.4rem;font-size:13px;color:var(--ink-2)}
+.cf-steps code{font-family:'JetBrains Mono',monospace;font-size:12px}
+.cf-links{display:grid;grid-template-columns:repeat(auto-fit,minmax(16rem,1fr));gap:.5rem}
+.cf-links a{display:block;padding:.65rem .8rem;border-radius:10px;border:1px solid var(--line);background:var(--surface-2);color:var(--ink);font-size:13px;text-decoration:none;transition:transform .15s}
+.cf-links a:hover{border-color:var(--acc);transform:translateY(-2px)}
+.cf-links b{font-family:'JetBrains Mono',monospace;color:var(--acc);margin-right:.4rem}
+.cf-wrap td{white-space:normal}
+.cf-qa{display:flex;flex-direction:column;gap:.4rem}
+.cf-qa details{border:1px solid var(--line);border-radius:10px;background:var(--surface-2);padding:.6rem .8rem}
+.cf-qa summary{cursor:pointer;font-size:13.5px;font-weight:600;color:var(--ink)}
+.cf-qa summary b{display:inline-block;min-width:5.5rem;font:600 10.5px 'JetBrains Mono',monospace;text-transform:uppercase;letter-spacing:.06em;color:var(--acc)}
+.cf-qa p{margin:.5rem 0 0;font-size:13px;line-height:1.55;color:var(--ink-2)}
+.cf-qa code{font-family:'JetBrains Mono',monospace;font-size:12px}
+@media (prefers-reduced-motion:reduce){.cf-panel:not([hidden]){animation:none}}
 footer .coffre-lien{display:inline-flex;margin-left:.5rem;color:var(--ink-3);opacity:.55;text-decoration:none}
 footer .coffre-lien:hover{opacity:1;color:var(--acc)}
 
@@ -3642,7 +3665,43 @@ chmod +x xivo_install.sh &amp;&amp; ./xivo_install.sh</code></pre></div><div cla
                     const txt = n => [24, 16, 8, 0].map(d => (n >>> d) & 255).join('.');
                     const hotes = c >= 31 ? (c === 32 ? 1 : 2) : 2 ** (32 - c) - 2;
                     const prem = c >= 31 ? res : res + 1, dern = c >= 31 ? diff : diff - 1;
-                    return `Réseau     : ${txt(res)}/${c}\nMasque     : ${txt(masque)}\nDiffusion  : ${txt(diff)}\nPremière   : ${txt(prem)}\nDernière   : ${txt(dern)}\nHôtes      : ${hotes.toLocaleString('fr-FR')}`;
+                    return `Réseau     : ${txt(res)}/${c}\nMasque     : ${txt(masque)}\nWildcard   : ${txt(~masque >>> 0)}\nDiffusion  : ${txt(diff)}\nPremière   : ${txt(prem)}\nDernière   : ${txt(dern)}\nHôtes      : ${hotes.toLocaleString('fr-FR')}`;
+                },
+                adscen(v) {
+                    const sam = v.sam.trim(), svc = v.service.trim().replace(/[^A-Za-z0-9_-]/g, ''), j = parseInt(v.jours, 10) || 90;
+                    const dom = 'DC=nmcorp,DC=local';
+                    switch (v.scen) {
+                        case 'ou': return `New-ADOrganizationalUnit -Name "${svc}" -Path "${dom}" -ProtectedFromAccidentalDeletion $true\nNew-ADGroup -Name "GG_${svc}" -GroupScope Global -GroupCategory Security \`\n  -Path "OU=${svc},${dom}"\nGet-ADOrganizationalUnit -Filter "Name -eq '${svc}'"`;
+                        case 'desactiver': return `Disable-ADAccount -Identity "${sam}"\n# Retirer des groupes (sauf Utilisateurs du domaine)\nGet-ADPrincipalGroupMembership "${sam}" | Where-Object Name -ne "Domain Users" |\n  ForEach-Object { Remove-ADGroupMember -Identity $_ -Members "${sam}" -Confirm:$false }\nMove-ADObject -Identity (Get-ADUser "${sam}").DistinguishedName -TargetPath "OU=Desactives,${dom}"\nGet-ADUser "${sam}" | Select-Object Name, Enabled`;
+                        case 'reset': return `Set-ADAccountPassword -Identity "${sam}" -Reset \`\n  -NewPassword (Read-Host -AsSecureString "Nouveau mot de passe")\nSet-ADUser -Identity "${sam}" -ChangePasswordAtLogon $true\nUnlock-ADAccount -Identity "${sam}"`;
+                        case 'deverrouiller': return `Search-ADAccount -LockedOut | Select-Object Name, SamAccountName\nUnlock-ADAccount -Identity "${sam}"\nGet-ADUser "${sam}" -Properties LockedOut, BadLogonCount | Select-Object Name, LockedOut, BadLogonCount`;
+                        case 'inactifs': return `Search-ADAccount -AccountInactive -UsersOnly -TimeSpan ${j}.00:00:00 |\n  Where-Object Enabled |\n  Select-Object Name, SamAccountName, LastLogonDate |\n  Sort-Object LastLogonDate | Format-Table -AutoSize`;
+                        case 'membres': return `Get-ADGroupMember -Identity "GG_${svc}" -Recursive |\n  Select-Object Name, SamAccountName | Sort-Object Name`;
+                    }
+                    return '';
+                },
+                trunk(v) {
+                    return `configure terminal\ninterface ${v.intf.trim()}\n switchport trunk encapsulation dot1q\n switchport mode trunk\n switchport trunk native vlan ${v.natif.trim()}\n switchport trunk allowed vlan ${v.vlans.replace(/\s/g, '')}\n switchport nonegotiate\nend\nwrite memory\nshow interfaces trunk`;
+                },
+                swssh(v) {
+                    return `configure terminal\nhostname ${v.nom.trim()}\nip domain-name nmcorp.local\ncrypto key generate rsa modulus 2048\nip ssh version 2\nusername ${v.user.trim()} privilege 15 secret <MDP>\nenable secret <MDP>\nservice password-encryption\ninterface vlan ${v.vlan.trim()}\n ip address ${v.ip.trim()} ${v.masque.trim()}\n no shutdown\nline vty 0 15\n login local\n transport input ssh\n exec-timeout 10 0\nline con 0\n login local\nend\nwrite memory`;
+                },
+                decoupe(v) {
+                    const m = v.cidr.trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/);
+                    const n = parseInt(v.n, 10);
+                    if (!m || m.slice(1, 5).some(o => +o > 255) || +m[5] > 30 || !(n >= 1 && n <= 256)) return 'Exemple : 192.168.24.0/24 et 4';
+                    const bits = Math.ceil(Math.log2(n)), c = +m[5] + bits;
+                    if (c > 30) return 'Trop de sous-réseaux pour ce réseau.';
+                    const ip = m.slice(1, 5).reduce((a, o) => (a * 256) + +o, 0);
+                    const base = (ip & ((0xFFFFFFFF << (32 - +m[5])) >>> 0)) >>> 0, taille = 2 ** (32 - c);
+                    const txt = x => [24, 16, 8, 0].map(d => (x >>> d) & 255).join('.');
+                    const lignes = [`${2 ** bits} sous-réseaux en /${c} (${taille - 2} hôtes chacun)`, ''];
+                    for (let i = 0; i < Math.min(2 ** bits, 16); i++) {
+                        const r = base + i * taille;
+                        lignes.push(`${txt(r)}/${c}  →  ${txt(r + 1)} à ${txt(r + taille - 2)}  (diff. ${txt(r + taille - 1)})`);
+                    }
+                    if (2 ** bits > 16) lignes.push('…');
+                    return lignes.join('\n');
                 },
             };
             function rendre(card) {
@@ -3652,6 +3711,11 @@ chmod +x xivo_install.sh &amp;&amp; ./xivo_install.sh</code></pre></div><div cla
             }
             body.addEventListener('input', e => { const c = e.target.closest('[data-gen]'); if (c) rendre(c); });
             body.addEventListener('change', e => { const c = e.target.closest('[data-gen]'); if (c) rendre(c); });
+            body.addEventListener('click', e => {
+                const t = e.target.closest('.cf-tab'); if (!t) return;
+                body.querySelectorAll('.cf-tab').forEach(b => b.classList.toggle('is-on', b === t));
+                body.querySelectorAll('.cf-panel').forEach(p => p.hidden = p.dataset.panel !== t.dataset.tab);
+            });
             body.addEventListener('click', async e => {
                 const b = e.target.closest('.cf-copy'); if (!b) return;
                 try { await navigator.clipboard.writeText(b.closest('.cf-card').querySelector('.cf-out').textContent); b.textContent = 'Copié ✓'; }
